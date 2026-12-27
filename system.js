@@ -1,6 +1,6 @@
 /* Hệ thống: sao lưu, danh mục, cập nhật; Thông tin - hỗ trợ; Hướng dẫn */
 'use strict';
-const VER = '1.0.0', kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const VER = '1.0.1', kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 async function loadSample() {
   if (Object.keys(store.st.members).length && !await ask({ title: 'Nạp dữ liệu mẫu', text: 'Thêm 39 người mẫu bên cạnh dữ liệu hiện có?', ok: 'Nạp mẫu' })) return;
   const s = sampleData(), ops = []; for (const c in s) for (const [id, data] of Object.entries(s[c])) if (c !== 'config' || !store.st.config[id]) ops.push({ c, id, data }); store.commit(ops, 'Đã nạp dữ liệu mẫu');

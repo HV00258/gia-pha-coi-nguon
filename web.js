@@ -1,7 +1,7 @@
 /* Bản web cho iPhone: dữ liệu trong IndexedDB của máy, chạy không cần mạng, kiểm tra mã kích hoạt */
 'use strict';
 {
-  const D = window.DESKTOP, A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', T = new TextEncoder(), VERSION = '1.0.0';
+  const D = window.DESKTOP, A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', T = new TextEncoder(), VERSION = '1.0.1';
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const fail = (m, c = 400) => { throw Object.assign(new Error(m), { code: c === 403 ? 'license' : 'failed' }); };
   const enc = d => { let b = 0, n = 0, s = ''; for (const x of d) { b = b << 8 | x; n += 8; while (n >= 5) { s += A[b >> n - 5 & 31]; n -= 5; } b &= (1 << n) - 1; } return n ? s + A[b << 5 - n & 31] : s; };

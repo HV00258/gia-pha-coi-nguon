@@ -7,16 +7,20 @@
     const j = await r.json(); if (!r.ok) throw Object.assign(new Error(j.error), { code: r.status === 403 ? 'license' : 'failed' }); return j;
   };
   /* ---- Kho dữ liệu ---- */
-  let docs = null, loading; const subs = [], load = () => loading ||= api('db').then(j => docs = new Map(Object.entries(j)));
+  let docs = null, loading; const subs = [], load = () => loading ||= api('db').then(j => docs = new Map(Object.entries(j)), e => { loading = null; throw e; });
   const isIn = (c, k) => k.startsWith(c + '/') && !k.slice(c.length + 1).includes('/');
   const fire = c => subs.filter(s => s.c === c).forEach(s => s.f({ docs: [...docs].filter(([k]) => isIn(c, k)).map(([k, v]) => ({ id: k.split('/').pop(), exists: true, data: () => v })), metadata: { fromCache: false } }));
-  const batch = async ops => { await load(); await api('db', { ops: ops.map(o => ({ p: o.c + '/' + o.id, d: o.data ? JSON.stringify(o.data) : null })) }); for (const o of ops) o.data ? docs.set(o.c + '/' + o.id, o.data) : docs.delete(o.c + '/' + o.id); new Set(ops.map(o => o.c)).forEach(fire); };
+  const rawBatch = async (ops, quiet) => { if (!ops.length) return; await load(); await api('db', { ops: ops.map(o => ({ p: o.c + '/' + o.id, d: o.data ? JSON.stringify(o.data) : null })) }); for (const o of ops) o.data ? docs.set(o.c + '/' + o.id, o.data) : docs.delete(o.c + '/' + o.id); if (!quiet) new Set(ops.map(o => o.c)).forEach(fire); };
+  /* Mọi lần ghi xếp hàng lần lượt để phần đồng bộ không chen ngang */
+  let line = Promise.resolve(); const lock = fn => { const p = line.then(fn); line = p.catch(() => { }); return p; };
+  const batch = ops => lock(async () => { await load(); await rawBatch(ops.concat(D.track ? D.track(ops) : [])); });
+  D.core = { api, load, lock, rawBatch, docs: () => docs, isIn };
   const doc = p => { const i = p.lastIndexOf('/'), c = p.slice(0, i), id = p.slice(i + 1); return { set: data => batch([{ c, id, data }]), delete: () => batch([{ c, id, data: null }]), get: async () => { await load(); return { id, exists: docs.has(p), data: () => docs.get(p) }; } }; };
   const db = { batch, doc, collection: c => ({ doc: id => doc(c + '/' + id), onSnapshot: (f, err) => { subs.push({ c, f }); load().then(() => fire(c), e => err?.(e)); } }) };
   const b64 = async b => (await toDataURL(b)).split(',')[1], EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf' }, OKX = ['png', 'jpg', 'webp', 'gif', 'pdf', 'txt', 'csv', 'md', 'docx', 'xlsx', 'pptx'];
   const assets = {
     upload: async f => { const n = (f.name || '').split('.').pop().toLowerCase(), ext = EXT[f.type] || (n === 'jpeg' ? 'jpg' : n); if (!OKX.includes(ext)) throw Object.assign(new Error('Loại tệp chưa được hỗ trợ.'), { code: 'unsupported_type' }); const r = await api('blob', { ext, b64: await b64(f) }); return { id: r.id, url: BLOB + r.id, sizeBytes: r.size }; },
-    delete: id => api('blob-delete', { id })
+    delete: id => { D.blobGone?.(id); return api('blob-delete', { id }); }
   };
   window.claude = { use: async n => ({ db, assets, user: { can: async () => true, canEdit: async () => true } })[n] || null };
   /* ---- Tệp sao lưu có kèm ảnh, tài liệu ---- */
@@ -35,7 +39,7 @@
     const exp = async () => { try { await load(); for (const c of COLS) store.st[c] = Object.fromEntries([...docs].filter(([k]) => isIn(c, k)).map(([k, v]) => [k.split('/').pop(), v])); await store.save(`gia-pha-${fmtDate(today())}.json`, JSON.stringify(await D.fullDump())); } catch (e) { toast(e.message, 'err'); } };
     return html`<div className="login"><div className="win"><header>Gia Phả Cội Nguồn - Kích hoạt phần mềm</header><${Art} cls="art" /><div className="stack-v" style=${{ padding: 16 }}><h1 style=${{ fontSize: 26, fontWeight: 400, textAlign: 'center' }}>Kích hoạt phần mềm</h1>${lic.expired ? html`<p role="alert"><b>Mã kích hoạt đã hết hạn ngày ${vn(lic.end)}.</b> Dữ liệu gia phả vẫn còn nguyên. Gửi mã máy cho người cung cấp phần mềm để gia hạn.</p>` : html`<p>Gửi mã máy dưới đây cho người cung cấp phần mềm để nhận mã kích hoạt. Mã chỉ dùng được trên máy này.</p>`}<${Machine} l=${lic} /><${CodeForm} done=${done} />${lic.expired && html`<button className="btn" onClick=${exp}>Tải tệp sao lưu dữ liệu</button>`}</div></div></div>`;
   }
-  D.License = ({ close }) => { const [l, s] = useState(D.lic), n = left(l); return html`<${Dialog} title="Bản quyền phần mềm" onClose=${close}><div className="stack-v"><p>Tình trạng: <b>đã kích hoạt</b>, hạn dùng <b>${vn(l.end)}</b>${n != null ? ` (còn ${n} ngày)` : ''}. Số giấy phép: ${l.serial}. Phiên bản ${l.version}.</p><${Machine} l=${l} /><details><summary>Nhập mã mới để gia hạn</summary><div><${CodeForm} label="CẬP NHẬT MÃ" done=${x => { s(x); toast('Đã cập nhật bản quyền, hạn dùng ' + vn(x.end), 'ok'); }} /></div></details></div><//>`; };
+  D.License = ({ close }) => { const [l, s] = useState(D.lic), n = left(l); return html`<${Dialog} title="Bản quyền phần mềm" onClose=${close}><div className="stack-v"><p>Tình trạng: <b>đã kích hoạt</b>, hạn dùng <b>${vn(l.end)}</b>${n != null ? ` (còn ${n} ngày)` : ''}. Số giấy phép: ${l.serial}. Phiên bản ${l.version}.</p>${D.sync?.on && html`<p><button className="btn pri" onClick=${() => { close(); open('join'); }}>Dùng chung với điện thoại, máy tính khác</button></p>`}<${Machine} l=${l} /><details><summary>Nhập mã mới để gia hạn</summary><div><${CodeForm} label="CẬP NHẬT MÃ" done=${x => { s(x); toast('Đã cập nhật bản quyền, hạn dùng ' + vn(x.end), 'ok'); }} /></div></details></div><//>`; };
 
   /* ---- Cập nhật ---- */
   let timer, asked = '';
@@ -51,10 +55,11 @@
   /* Nút Quay lại của điện thoại: đóng hộp thoại, menu, về trang đầu, rồi mới thoát */
   D.back = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(), m = document.querySelector('.shade'); if (d) { d.dispatchEvent(new Event('cancel', { cancelable: true })); return 'stay'; } if (m) { m.click(); return 'stay'; } if (document.querySelector('.app') && HOT.page !== 'tree') { nav('tree'); return 'stay'; } return 'exit'; };
   /* ---- Khởi động ---- */
+  D.Activate = Activate; D.CodeForm = CodeForm; D.Machine = Machine; D.vn = vn; D.left = left;
   D.boot = async start => {
     if (D.mobile && !HTMLElement.prototype.showPopover) return void (document.getElementById('root').textContent = 'Thành phần hiển thị web của máy đã cũ. Hãy cập nhật "Android System WebView" và Chrome trong CH Play rồi mở lại.');
-    const box = document.getElementById('root'), go = l => { D.lic = l; start({}); const n = left(l); setTimeout(() => { if (n != null && n <= 15) toast(`Bản quyền còn ${n} ngày. Hãy liên hệ người cung cấp để gia hạn.`, 'err'); poll('update/check', { force: false }); }, 2500); setInterval(() => poll('update/check', { force: false }), 36e5); };
-    try { const l = await api('license'); if (l.ok) return go(l); const r = ReactDOM.createRoot(box); r.render(html`<div style=${{ height: '100%' }}><${Activate} lic=${l} done=${x => { r.unmount(); loading = null; go(x); }} /><${Toaster} /></div>`); }
+    const box = document.getElementById('root'), go = l => { D.lic = l; start({}); D.sync?.start(); const n = l.lease ? null : left(l); setTimeout(() => { if (n != null && n <= 15) toast(`Bản quyền còn ${n} ngày. Hãy liên hệ người cung cấp để gia hạn.`, 'err'); poll('update/check', { force: false }); }, 2500); setInterval(() => poll('update/check', { force: false }), 36e5); };
+    try { let l = await api('license'); if (!l.ok && D.sync) l = await D.sync.refresh(l); if (l.ok) return go(l); const r = ReactDOM.createRoot(box); r.render(html`<div style=${{ height: '100%' }}><${D.sync?.on ? D.sync.Start : Activate} lic=${l} done=${x => { r.unmount(); loading = null; go(x); }} /><${Toaster} /></div>`); }
     catch (e) { box.textContent = e.message; }
   };
 }

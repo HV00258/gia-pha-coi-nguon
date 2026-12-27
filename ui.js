@@ -73,7 +73,7 @@ const Art = ({ cls }) => html`<svg className=${cls} viewBox="0 0 600 190" role="
 /* Ảnh đại diện */
 const avColors = g => g === 'Nam' ? ['#1b6fae', '#2b1a10'] : g === 'Nữ' ? ['#b83a5b', '#5a2a14'] : ['#7b8790', '#4d565d'];
 const AvShape = ({ g }) => { const [c, h] = avColors(g); return html`<${React.Fragment}><rect width="48" height="56" fill="#e8eef2"/>${g === 'Nữ' && html`<path d="M11 38C8 6 40 6 37 38z" fill=${h}/>`}<path d="M4 56c0-20 40-20 40 0z" fill=${c}/><path d="M20 32h8v8l-4 4-4-4z" fill="#e3ad80"/><ellipse cx="24" cy="24" rx="9" ry="11" fill="#f4c79a"/><path d=${g === 'Nữ' ? 'M14 25C13 8 35 8 34 25c-3-6-8-8-12-9-2 4-5 7-8 9z' : 'M14 23C12 7 36 7 34 23c-3-7-14-8-20 0z'} fill=${h}/><//>`; };
-const Av = ({ m, w = 40 }) => { const [bad, sb] = useState(false); return m.photo && !bad ? html`<img className="av" src=${imgSrc(m.photo)} alt="" width=${w} height=${w * 7 / 6} onError=${() => sb(true)} />` : html`<svg className="av" viewBox="0 0 48 56" width=${w} height=${w * 7 / 6} aria-hidden="true"><${AvShape} g=${m.gender} /></svg>`; };
+const Av = ({ m, w = 40 }) => { const [bad, sb] = useState(''), src = imgSrc(m.photo); return m.photo && bad !== src ? html`<img className="av" src=${src} alt="" width=${w} height=${w * 7 / 6} onError=${() => sb(src)} />` : html`<svg className="av" viewBox="0 0 48 56" width=${w} height=${w * 7 / 6} aria-hidden="true"><${AvShape} g=${m.gender} /></svg>`; };
 const life = m => [show(m.birth) || '?', m.status === 'Đã mất' ? show(m.death) || '?' : ''].filter(Boolean).join(' - ');
 const safe = s => (norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'gia-pha');
 const nav = (page, arg = null) => window.__nav(page, arg), open = (t, p = {}) => window.__open(t, p);

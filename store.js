@@ -113,5 +113,5 @@ async function putImage(file, max) {
   return (await store.assets.upload(await shrink(file, max))).id;
 }
 const BLOB = window.DESKTOP?.web ? '_blob/' : '/_blob/';
-const imgSrc = p => !p ? '' : p.startsWith('data:image/') ? p : BLOB + encodeURIComponent(p);
+const imgSrc = p => !p ? '' : p.startsWith('data:image/') ? p : BLOB + encodeURIComponent(p) + (window.DESKTOP?.got?.[p] ? '?1' : '');
 async function hashPw(pw, salt) { const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']); const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 150000 }, k, 256); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }

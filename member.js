@@ -58,7 +58,8 @@ function MemberForm({ id, rel, of, close }) {
   const save = async () => {
     const er = checkMember(m, M, G); se(er); const k = Object.keys(er).find(x => er[x]);
     if (k) { toast('Hãy sửa các ô được đánh dấu đỏ.', 'err'); setTimeout(() => document.querySelector('dialog .bad input, dialog .bad select')?.focus()); return; }
-    sb(true); const ok = await store.commit(memberOps(m, store.st.members, (rel === 'father' || rel === 'mother') && !id ? { id: of, k: rel } : null), id ? 'Đã cập nhật ' + m.name.trim() : 'Đã thêm ' + m.name.trim()); sb(false);
+    sb(true); const now = id && store.st.members[id], old = JSON.parse(first.current), out = now ? { ...now, ...Object.fromEntries(Object.entries(m).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(old[k]))) } : m; // chỉ ghi ô vừa sửa, giữ thay đổi vừa đồng bộ về
+    const ok = await store.commit(memberOps(out, store.st.members, (rel === 'father' || rel === 'mother') && !id ? { id: of, k: rel } : null), id ? 'Đã cập nhật ' + m.name.trim() : 'Đã thêm ' + m.name.trim()); sb(false);
     if (ok) { if (!id) HOT.focus = rel === 'child' || rel === 'spouse' ? of : m.id; close(); store.emit(); }
   };
   const photo = async ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; sb(true); try { set('photo')(await putImage(f, 420)); } catch (x) { toast(x.message || 'Chưa tải được ảnh.', 'err'); } sb(false); };

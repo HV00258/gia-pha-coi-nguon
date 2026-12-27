@@ -1,8 +1,8 @@
 /* Bản web cho iPhone: dữ liệu trong IndexedDB của máy, chạy không cần mạng, kiểm tra mã kích hoạt */
 'use strict';
 {
-  const D = window.DESKTOP, A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', T = new TextEncoder(), VERSION = '1.0.1';
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const D = window.DESKTOP, A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ', T = new TextEncoder(), VERSION = '1.1.0';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), isMac = !ios && /Mac/.test(navigator.platform), installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   const fail = (m, c = 400) => { throw Object.assign(new Error(m), { code: c === 403 ? 'license' : 'failed' }); };
   const enc = d => { let b = 0, n = 0, s = ''; for (const x of d) { b = b << 8 | x; n += 8; while (n >= 5) { s += A[b >> n - 5 & 31]; n -= 5; } b &= (1 << n) - 1; } return n ? s + A[b << 5 - n & 31] : s; };
   const dec = s => { const r = []; let b = 0, n = 0; for (let c of s.toUpperCase().replace(/[\s\-–—\u200b]/g, '')) { c = c === 'O' ? '0' : c === 'I' || c === 'L' ? '1' : c; const v = A.indexOf(c); if (v < 0) return null; b = b << 5 | v; n += 5; if (n >= 8) { r.push(b >> n - 8 & 255); n -= 8; } b &= (1 << n) - 1; } return new Uint8Array(r); };
@@ -19,13 +19,13 @@
   const now = async () => { const t = dayNo(), s = await get('meta', 'moc'); if (s > t + 1) return s; if (!(s >= t)) await put('meta', 'moc', t); return t; };
   const check = async code => {
     const d = dec(String(code)); if (!d || d.length !== 81) fail('Mã kích hoạt chưa đủ hoặc có ký tự lạ. Hãy sao chép lại toàn bộ mã.');
-    const p = d.slice(0, 17), k = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', ...window.COINGUON_KEY }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    if (p[0] !== 1 || !await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, d.slice(17), new Uint8Array([...T.encode('COINGUON-LIC\n'), ...p]))) fail('Mã kích hoạt không hợp lệ.');
+    const p = d.slice(0, 17), sv = window.COINGUON_SERVER, srv = p[0] === 3 && !!sv.x, k = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', ...(srv ? { x: sv.x, y: sv.y } : window.COINGUON_KEY) }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+    if ((p[0] !== 1 && !srv) || !await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, d.slice(17), new Uint8Array([...T.encode('COINGUON-LIC\n'), ...p]))) fail('Mã kích hoạt không hợp lệ.');
     if (!eq(p.slice(1, 9), await mac())) fail('Mã này được cấp cho một máy khác. Hãy gửi đúng mã máy đang hiện ở trên.');
-    const end = p[9] << 8 | p[10]; return { end, serial: [...p.slice(13)].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase(), expired: end > 0 && await now() > end };
+    const end = p[9] << 8 | p[10]; return { end, lease: srv, serial: [...p.slice(13)].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase(), expired: end > 0 && await now() > end };
   };
   let cur; const current = async () => { if (cur !== undefined && !(cur?.end && dayNo() > cur.end)) return cur; const c = await get('meta', 'ma'); try { cur = c ? await check(c) : null; } catch { cur = null; } return cur; };
-  const lic = async l => { const m = await mac(); return { ok: !!l && !l.expired, expired: !!l?.expired, machine: group(enc(m) + enc(await sha(m)).slice(0, 2)), end: l?.end ? vn(l.end, '-') : '', serial: l?.serial || '', version: VERSION }; };
+  const lic = async l => { const m = await mac(); return { ok: !!l && !l.expired, expired: !!l?.expired, lease: !!l?.lease, machine: group(enc(m) + enc(await sha(m)).slice(0, 2)), end: l?.end ? vn(l.end, '-') : '', serial: l?.serial || '', version: VERSION }; };
   const need = async w => { const l = await current(); if (!l || (w && l.expired)) fail('Ứng dụng chưa được kích hoạt.', 403); };
 
   /* ---- Cập nhật: phiên bản mới nằm trong service worker mới ---- */
@@ -42,6 +42,7 @@
     switch (p) {
       case 'license': return lic(await current());
       case 'activate': { const l = await check(b.code); if (l.expired) fail(`Mã kích hoạt này đã hết hạn ngày ${vn(l.end, '/')}.`); await put('meta', 'ma', b.code); cur = l; navigator.storage?.persist?.().catch(() => { }); return lic(l); }
+      case 'deactivate': await tx('meta', 'readwrite', o => { o.delete('ma'); }); cur = null; return lic(null);
       case 'db': {
         if (!b) { await need(); const d = await idb(); return new Promise((r, f) => { const o = {}, q = d.transaction('docs').objectStore('docs').openCursor(); q.onsuccess = () => { const c = q.result; if (!c) return r(o); try { o[c.key] = JSON.parse(c.value); } catch { } c.continue(); }; q.onerror = () => f(new Error('Không đọc được dữ liệu trên điện thoại.')); }); }
         await need(true); await tx('docs', 'readwrite', o => { for (const x of b.ops) x.d === null ? o.delete(x.p) : o.put(x.d, x.p); }); return { ok: true };
@@ -71,9 +72,10 @@
 
   /* ---- Hướng dẫn thêm vào màn hình chính ---- */
   const Share = () => html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="biểu tượng Chia sẻ"><path d="M12 15V3M8 7l4-4 4 4M7 10H5v11h14V10h-2"/></svg>`;
-  const Guide = ({ go }) => html`<div className="login"><div className="win"><header>Gia Phả Cội Nguồn</header><${Art} cls="art" /><div className="stack-v" style=${{ padding: 16 }}><h1 style=${{ fontSize: 25, fontWeight: 500, textAlign: 'center' }}>Thêm ứng dụng vào màn hình chính</h1>
+  const Guide = ({ go }) => html`<div className="login"><div className="win"><header>Gia Phả Cội Nguồn</header><${Art} cls="art" /><div className="stack-v" style=${{ padding: 16 }}><h1 style=${{ fontSize: 25, fontWeight: 500, textAlign: 'center' }}>${isMac ? 'Thêm ứng dụng vào Dock' : 'Thêm ứng dụng vào màn hình chính'}</h1>
     ${ios ? html`<ol className="steps"><li>Mở trang này bằng <b>Safari</b>.</li><li>Bấm nút Chia sẻ <${Share} /> trên thanh công cụ. Nếu không thấy, bấm nút ba chấm trước.</li><li>Chọn <b>Thêm vào MH chính</b> (Add to Home Screen), rồi bấm <b>Thêm</b>.</li><li>Mở biểu tượng <b>Gia Phả</b> trên màn hình chính và kích hoạt ở đó.</li></ol><p className="muted">Hãy kích hoạt trong ứng dụng ở màn hình chính. Dữ liệu trong Safari và trong ứng dụng là hai nơi khác nhau.</p>`
-      : html`<p>Trang này dành cho iPhone và iPad. Với máy tính Windows và điện thoại Android, hãy hỏi người cung cấp để nhận bộ cài riêng, chạy ổn định hơn.</p><button className="btn" onClick=${go}>Vẫn dùng trên trình duyệt này</button>`}</div></div></div>`;
+      : isMac ? html`<ol className="steps"><li>Mở trang này bằng <b>Safari</b> (macOS Sonoma 14 trở lên).</li><li>Trên thanh menu, chọn <b>Tệp</b> (File), rồi <b>Thêm vào Dock</b> (Add to Dock).</li><li>Mở biểu tượng <b>Gia Phả</b> trong Dock và đăng nhập ở đó.</li></ol><p className="muted">Dùng Chrome hoặc Edge thì bấm biểu tượng cài đặt ở cuối thanh địa chỉ.</p><button className="btn" onClick=${go}>Vẫn dùng trên trình duyệt này</button>`
+      : html`<p>Trang này dành cho iPhone, iPad và máy Mac. Với máy tính Windows và điện thoại Android, hãy hỏi người cung cấp để nhận bộ cài riêng, chạy ổn định hơn.</p><button className="btn" onClick=${go}>Vẫn dùng trên trình duyệt này</button>`}</div></div></div>`;
   const boot = D.boot;
   D.boot = async start => {
     const box = document.getElementById('root');
